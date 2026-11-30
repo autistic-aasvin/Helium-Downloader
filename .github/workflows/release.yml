@@ -61,19 +61,27 @@ jobs:
       - name: Run unit tests
         run: cargo test
 
-      - name: Build macOS app bundle
+      - name: Build macOS app bundle and DMG
         env:
           BUNDLE_DEPS: "0"
           CREATE_DMG: "0"
         run: |
           bash scripts/bundle_macos.sh
-          ditto -c -k --sequesterRsrc --keepParent dist/Helium.app dist/Helium-macos.zip
+          VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          ARCH="$(uname -m)"
+          STAGE_DIR="/tmp/helium_dmg_stage"
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR"
+          cp -R dist/Helium.app "$STAGE_DIR/Helium.app"
+          ln -s /Applications "$STAGE_DIR/Applications"
+          hdiutil create -volname "Helium" -srcfolder "$STAGE_DIR" -ov -format UDZO "dist/Helium-${VERSION}-macOS-${ARCH}.dmg"
+          rm -rf "$STAGE_DIR"
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
           name: helium-macos
-          path: dist/Helium-macos.zip
+          path: dist/Helium-*-macOS-*.dmg
           if-no-files-found: error
 
   android:
@@ -99,23 +107,23 @@ jobs:
       - name: Run Android shell unit tests
         run: cargo test --manifest-path android/Cargo.toml
 
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
+      - name: Install cargo-apk
+        run: cargo install cargo-apk --locked
 
-      - name: Build Android NDK shared library (arm64-v8a)
+      - name: Build Android APK (arm64-v8a)
         working-directory: android
         run: |
           if [ -z "${ANDROID_NDK_HOME:-}" ]; then
             export ANDROID_NDK_HOME="${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}"
           fi
-          cargo ndk -t arm64-v8a --platform 24 -o jniLibs build --release
-          ls -la jniLibs/arm64-v8a/
+          cargo apk build --release
+          ls -la target/release/apk/
 
-      - name: Upload Android NDK .so artifact
+      - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: helium-android-ndk-arm64
-          path: android/jniLibs/arm64-v8a/libhelium_android.so
+          name: helium-android-apk
+          path: android/target/release/apk/*.apk
           if-no-files-found: error
 
   release:
@@ -134,5 +142,5 @@ jobs:
         with:
           files: |
             artifacts/helium-windows-x64/*.zip
-            artifacts/helium-macos/*.zip
-            artifacts/helium-android-ndk-arm64/*.so
+            artifacts/helium-macos/*.dmg
+            artifacts/helium-android-apk/*.apk

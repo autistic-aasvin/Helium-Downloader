@@ -1,6 +1,6 @@
 [package]
 name = "helium-android"
-version = "2.7.2"
+version = "2.7.3"
 edition = "2024"
 description = "Pure-Rust Android NDK shell for Helium Downloader (Liquid Glass mobile preview)"
 
@@ -26,7 +26,6 @@ target_sdk_version = 34
 
 [package.metadata.android.application]
 label = "Helium"
-icon = "@mipmap/ic_launcher"
 theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
 
 [package.metadata.android.application.activity]

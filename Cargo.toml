@@ -1,6 +1,6 @@
 [package]
 name = "helium"
-version = "2.7.2"
+version = "2.7.3"
 edition = "2024"
 description = "Helium Downloader — interactive macOS & Windows video & playlist downloader powered by yt-dlp and iced"
 
