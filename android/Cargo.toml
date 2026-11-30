@@ -1,6 +1,6 @@
 [package]
 name = "helium-android"
-version = "0.1.0"
+version = "2.7.0"
 edition = "2024"
 description = "Pure-Rust Android NDK shell for Helium Downloader (Liquid Glass mobile preview)"
 
