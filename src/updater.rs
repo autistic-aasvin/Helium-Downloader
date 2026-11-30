@@ -153,6 +153,11 @@ mod tests {
                     "name": "Helium-0.2.0-macOS-arm64.dmg",
                     "browser_download_url": "https://github.com/example/repo/releases/download/v0.2.0/Helium.dmg",
                     "download_count": 42
+                },
+                {
+                    "name": "Helium-0.2.0-windows-x64.zip",
+                    "browser_download_url": "https://github.com/example/repo/releases/download/v0.2.0/Helium-0.2.0-windows-x64.zip",
+                    "download_count": 10
                 }
             ]
         }"#;
@@ -165,7 +170,7 @@ mod tests {
                 ..
             } => {
                 assert_eq!(latest, "0.2.0");
-                assert_eq!(download_count, 42);
+                assert_eq!(download_count, 52);
                 assert!(dmg_url.is_some());
             }
             _ => panic!("expected Available"),
