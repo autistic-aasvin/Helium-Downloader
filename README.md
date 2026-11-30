@@ -35,12 +35,12 @@ cargo run --release
 # Or build a lightweight Helium.app that uses system/Homebrew yt-dlp & ffmpeg
 BUNDLE_DEPS=0 ./scripts/bundle_macos.sh
 
+# Build a styled macOS .dmg installer
+./scripts/make_dmg.sh
+
 open dist/Helium.app
 ```
 
 ## License & Third-Party Notices
 
-Helium Downloader's Rust source code is licensed under the [MIT License](LICENSE).
-
-- `yt-dlp` is released into the public domain under the Unlicense.
-- If you redistribute `Helium.app` binaries with `ffmpeg` bundled (`BUNDLE_DEPS=1`), ensure you comply with your `ffmpeg` build's license (typically LGPL or GPLv3). Distributing with `BUNDLE_DEPS=0` avoids bundling `ffmpeg` directly.
+Helium Downloader's Rust source code is licensed under the [MIT License](LICENSE). See [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) for notices covering bundled `yt-dlp` (Unlicense) and `ffmpeg` (GPLv3/LGPL).

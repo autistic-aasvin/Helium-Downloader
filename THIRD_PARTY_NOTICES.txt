@@ -1,0 +1,17 @@
+Third-Party Software Notices
+============================
+
+Helium Downloader's Rust source code is licensed under the MIT License (see LICENSE).
+
+Prebuilt macOS DMG distributions (`BUNDLE_DEPS=1`) bundle the following external tools
+inside `Helium.app/Contents/MacOS/` for out-of-the-box functionality:
+
+1. yt-dlp
+   - Repository: https://github.com/yt-dlp/yt-dlp
+   - License: The Unlicense (Public Domain)
+
+2. FFmpeg & FFprobe (static macOS arm64 builds from https://ffmpeg.martin-riedl.de)
+   - Website & Source: https://ffmpeg.org / https://ffmpeg.martin-riedl.de
+   - License: GNU General Public License v3.0 (GPLv3) / LGPL depending on build flags.
+     Source code and build scripts are available from https://ffmpeg.org and
+     https://gitlab.com/martinr92/ffmpeg.
