@@ -449,15 +449,6 @@ pub enum CookiesBrowser {
 }
 
 impl CookiesBrowser {
-    pub const ALL: &'static [CookiesBrowser] = &[
-        CookiesBrowser::None,
-        CookiesBrowser::Safari,
-        CookiesBrowser::Chrome,
-        CookiesBrowser::Firefox,
-        CookiesBrowser::Brave,
-        CookiesBrowser::Arc,
-    ];
-
     pub fn cli_value(self) -> Option<&'static str> {
         match self {
             CookiesBrowser::None => None,

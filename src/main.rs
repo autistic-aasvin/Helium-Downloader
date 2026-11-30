@@ -1,4 +1,3 @@
-mod admin;
 mod animations;
 mod macos;
 mod model;

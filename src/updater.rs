@@ -1,5 +1,4 @@
 use serde::Deserialize;
-use std::path::PathBuf;
 use tokio::process::Command;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -118,29 +117,6 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
         )
     };
     parse(candidate) > parse(current)
-}
-
-/// Update `yt-dlp` binary in place if writable, returning a status message.
-pub async fn update_ytdlp(ytdlp_path: Option<PathBuf>) -> Result<String, String> {
-    let Some(path) = ytdlp_path else {
-        return Err("yt-dlp binary not found".to_string());
-    };
-    let output = Command::new(&path)
-        .arg("-U")
-        .output()
-        .await
-        .map_err(|e| format!("Failed to launch yt-dlp -U: {e}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    if output.status.success() {
-        Ok(if stdout.is_empty() {
-            "yt-dlp is up to date.".to_string()
-        } else {
-            stdout.lines().last().unwrap_or("yt-dlp updated.").to_string()
-        })
-    } else {
-        Err(if stderr.is_empty() { stdout } else { stderr })
-    }
 }
 
 #[cfg(test)]
