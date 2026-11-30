@@ -436,6 +436,54 @@ impl DownloadItem {
     }
 }
 
+/// Optional browser cookies source for `yt-dlp --cookies-from-browser`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CookiesBrowser {
+    #[default]
+    None,
+    Safari,
+    Chrome,
+    Firefox,
+    Brave,
+    Arc,
+}
+
+impl CookiesBrowser {
+    pub const ALL: &'static [CookiesBrowser] = &[
+        CookiesBrowser::None,
+        CookiesBrowser::Safari,
+        CookiesBrowser::Chrome,
+        CookiesBrowser::Firefox,
+        CookiesBrowser::Brave,
+        CookiesBrowser::Arc,
+    ];
+
+    pub fn cli_value(self) -> Option<&'static str> {
+        match self {
+            CookiesBrowser::None => None,
+            CookiesBrowser::Safari => Some("safari"),
+            CookiesBrowser::Chrome => Some("chrome"),
+            CookiesBrowser::Firefox => Some("firefox"),
+            CookiesBrowser::Brave => Some("brave"),
+            CookiesBrowser::Arc => Some("arc"),
+        }
+    }
+}
+
+impl fmt::Display for CookiesBrowser {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let label = match self {
+            CookiesBrowser::None => "None",
+            CookiesBrowser::Safari => "Safari",
+            CookiesBrowser::Chrome => "Chrome",
+            CookiesBrowser::Firefox => "Firefox",
+            CookiesBrowser::Brave => "Brave",
+            CookiesBrowser::Arc => "Arc",
+        };
+        f.write_str(label)
+    }
+}
+
 /// User-configurable downloader settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -448,6 +496,8 @@ pub struct AppSettings {
     pub download_subtitles: bool,
     pub theme: AppTheme,
     pub icon: AppIcon,
+    pub cookies_browser: CookiesBrowser,
+    pub extra_ytdlp_args: String,
 }
 
 impl Default for AppSettings {
@@ -465,6 +515,8 @@ impl Default for AppSettings {
             download_subtitles: false,
             theme: AppTheme::Midnight,
             icon: AppIcon::MatchTheme,
+            cookies_browser: CookiesBrowser::None,
+            extra_ytdlp_args: String::new(),
         }
     }
 }

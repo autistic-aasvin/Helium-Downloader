@@ -12,7 +12,9 @@ export PATH="$HOME/.cargo/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:
 
 echo "Building $APP_NAME in release mode..."
 cd "$ROOT_DIR"
-cargo build --release
+# Strip local home/workspace paths from panic and dependency strings in the distributed binary.
+RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$ROOT_DIR=/src ${RUSTFLAGS:-}" \
+    cargo build --release
 
 rm -rf "$BUNDLE_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"

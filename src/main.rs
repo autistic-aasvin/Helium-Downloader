@@ -1,7 +1,9 @@
+mod admin;
 mod animations;
 mod macos;
 mod model;
 mod ui;
+mod updater;
 mod ytdlp;
 
 use iced::{Size, window};

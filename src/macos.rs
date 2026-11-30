@@ -36,6 +36,11 @@ pub async fn open_folder(dir: PathBuf) {
     let _ = Command::new("open").arg(&dir).status().await;
 }
 
+/// Opens a URL in the default macOS web browser.
+pub async fn open_url(url: String) {
+    let _ = Command::new("open").arg(&url).status().await;
+}
+
 /// Reads plain text from the macOS clipboard via `pbpaste`.
 pub async fn read_clipboard_text() -> Option<String> {
     let output = Command::new("pbpaste").output().await.ok()?;

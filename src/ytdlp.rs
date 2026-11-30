@@ -350,6 +350,15 @@ pub fn build_download_args(
         args.push("en.*,en".to_string());
     }
 
+    if let Some(browser) = settings.cookies_browser.cli_value() {
+        args.push("--cookies-from-browser".to_string());
+        args.push(browser.to_string());
+    }
+
+    for token in settings.extra_ytdlp_args.split_whitespace() {
+        args.push(token.to_string());
+    }
+
     args.push(item.url.clone());
     args
 }

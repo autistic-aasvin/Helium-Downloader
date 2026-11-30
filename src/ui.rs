@@ -1,13 +1,16 @@
+use crate::admin;
 use crate::animations::{
     HeroPulseCanvas, ProgressRingCanvas, SpeedWaveCanvas, lerp_exp, step_spring,
 };
 use crate::macos;
 use crate::model::{
-    AppIcon, AppSettings, AppTheme, ContainerFormat, DownloadItem, DownloadStatus, QualityPreset,
-    ThemePalette, ToolHealth, extract_urls,
+    AppIcon, AppSettings, AppTheme, ContainerFormat, CookiesBrowser, DownloadItem, DownloadStatus,
+    QualityPreset, ThemePalette, ToolHealth, extract_urls,
 };
+use crate::updater::{self, UpdateStatus};
 use crate::ytdlp::{self, DownloadEvent, ProbeResult};
 use iced::gradient;
+use iced::keyboard::{self, Key};
 use iced::time::{self, Instant};
 use iced::widget::{
     button, canvas, column, container, image, mouse_area, opaque, pick_list, progress_bar, row,
@@ -31,6 +34,14 @@ pub enum ActiveTab {
     Settings,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsSubTab {
+    #[default]
+    General,
+    About,
+    Admin,
+}
+
 /// Application messages driving the Elm-style update loop.
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -38,6 +49,7 @@ pub enum Message {
     ToolsDiscovered(ToolHealth),
     SwitchTab(ActiveTab),
     ToggleSettingsTab,
+    SelectSettingsSubTab(SettingsSubTab),
     UrlInputChanged(String),
     QualitySelected(QualityPreset),
     FormatSelected(ContainerFormat),
@@ -77,6 +89,21 @@ pub enum Message {
     ToggleEmbedThumbnail(bool),
     ToggleEmbedMetadata(bool),
     ToggleSubtitles(bool),
+    CheckForUpdates,
+    UpdateChecked(UpdateStatus),
+    OpenExternalUrl(String),
+    VersionTapped,
+    AdminPasscodeChanged(String),
+    AdminConfirmChanged(String),
+    AdminSubmitAuth,
+    LockAdmin,
+    SelectCookiesBrowser(CookiesBrowser),
+    ExtraArgsChanged(String),
+    SaveExtraArgs,
+    RunYtDlpUpdate,
+    YtDlpUpdated(Result<String, String>),
+    ResetSettings,
+    KeyEvent(keyboard::Event),
     WindowResized(Size),
     WindowEvent(window::Id, window::Event),
     Noop,
@@ -131,6 +158,7 @@ impl CachedIconHandles {
 /// Top-level application state.
 pub struct HeliumApp {
     tab: ActiveTab,
+    settings_tab: SettingsSubTab,
     url_input: String,
     selected_quality: QualityPreset,
     selected_format: ContainerFormat,
@@ -143,6 +171,14 @@ pub struct HeliumApp {
     probing_count: usize,
     banner_message: Option<(String, bool)>,
     restart_prompt: bool,
+    update_status: UpdateStatus,
+    version_taps: u8,
+    admin_revealed: bool,
+    admin_unlocked: bool,
+    admin_passcode_input: String,
+    admin_confirm_input: String,
+    admin_error: Option<String>,
+    ytdlp_update_status: Option<String>,
     anim_time: f32,
     wave_phase: f32,
     wave_energy: f32,
@@ -166,6 +202,7 @@ impl Default for HeliumApp {
         let settings = AppSettings::load();
         Self {
             tab: ActiveTab::Downloads,
+            settings_tab: SettingsSubTab::General,
             url_input: String::new(),
             selected_quality: QualityPreset::BestVideo,
             selected_format: ContainerFormat::Mp4,
@@ -178,6 +215,14 @@ impl Default for HeliumApp {
             probing_count: 0,
             banner_message: None,
             restart_prompt: false,
+            update_status: UpdateStatus::Idle,
+            version_taps: 0,
+            admin_revealed: false,
+            admin_unlocked: false,
+            admin_passcode_input: String::new(),
+            admin_confirm_input: String::new(),
+            admin_error: None,
+            ytdlp_update_status: None,
             anim_time: 0.0,
             wave_phase: 0.0,
             wave_energy: 1.0,
@@ -236,9 +281,10 @@ impl HeliumApp {
         } else {
             Subscription::none()
         };
+        let keys = keyboard::listen().map(Message::KeyEvent);
         let resizes = window::resize_events().map(|(_id, size)| Message::WindowResized(size));
         let win_events = window::events().map(|(id, ev)| Message::WindowEvent(id, ev));
-        Subscription::batch([frames, resizes, win_events])
+        Subscription::batch([frames, keys, resizes, win_events])
     }
 
     fn wave_target_energy(&self) -> f32 {
@@ -703,9 +749,132 @@ impl HeliumApp {
                 self.settings.save();
                 Task::none()
             }
+            Message::SelectSettingsSubTab(sub) => {
+                self.settings_tab = sub;
+                Task::none()
+            }
             Message::ToggleSubtitles(v) => {
                 self.settings.download_subtitles = v;
                 self.settings.save();
+                Task::none()
+            }
+            Message::CheckForUpdates => {
+                self.update_status = UpdateStatus::Checking;
+                Task::perform(updater::check_for_updates(), Message::UpdateChecked)
+            }
+            Message::UpdateChecked(status) => {
+                self.update_status = status;
+                Task::none()
+            }
+            Message::OpenExternalUrl(url) => {
+                Task::perform(macos::open_url(url), |_| Message::Noop)
+            }
+            Message::VersionTapped => {
+                self.version_taps = self.version_taps.saturating_add(1);
+                if self.version_taps >= 5 {
+                    self.version_taps = 0;
+                    self.admin_revealed = true;
+                    self.settings_tab = SettingsSubTab::Admin;
+                }
+                Task::none()
+            }
+            Message::AdminPasscodeChanged(v) => {
+                self.admin_passcode_input = v;
+                self.admin_error = None;
+                Task::none()
+            }
+            Message::AdminConfirmChanged(v) => {
+                self.admin_confirm_input = v;
+                self.admin_error = None;
+                Task::none()
+            }
+            Message::AdminSubmitAuth => {
+                if admin::has_admin_key() {
+                    if admin::verify_admin_passcode(&self.admin_passcode_input) {
+                        self.admin_unlocked = true;
+                        self.admin_passcode_input.clear();
+                        self.admin_error = None;
+                    } else {
+                        self.admin_error = Some("Invalid passcode.".to_string());
+                    }
+                } else if self.admin_passcode_input != self.admin_confirm_input {
+                    self.admin_error = Some("Passcodes do not match.".to_string());
+                } else {
+                    match admin::set_admin_passcode(&self.admin_passcode_input) {
+                        Ok(()) => {
+                            self.admin_unlocked = true;
+                            self.admin_passcode_input.clear();
+                            self.admin_confirm_input.clear();
+                            self.admin_error = None;
+                        }
+                        Err(err) => {
+                            self.admin_error = Some(err);
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::LockAdmin => {
+                self.admin_unlocked = false;
+                self.admin_revealed = false;
+                self.admin_passcode_input.clear();
+                self.admin_confirm_input.clear();
+                self.admin_error = None;
+                self.settings_tab = SettingsSubTab::General;
+                Task::none()
+            }
+            Message::SelectCookiesBrowser(browser) => {
+                self.settings.cookies_browser = browser;
+                self.settings.save();
+                Task::none()
+            }
+            Message::ExtraArgsChanged(val) => {
+                self.settings.extra_ytdlp_args = val;
+                Task::none()
+            }
+            Message::SaveExtraArgs => {
+                self.settings.save();
+                self.ytdlp_update_status = Some("Saved custom yt-dlp arguments.".to_string());
+                Task::none()
+            }
+            Message::RunYtDlpUpdate => {
+                self.ytdlp_update_status = Some("Updating yt-dlp...".to_string());
+                Task::perform(
+                    updater::update_ytdlp(self.tools.ytdlp_path.clone()),
+                    Message::YtDlpUpdated,
+                )
+            }
+            Message::YtDlpUpdated(res) => {
+                match res {
+                    Ok(msg) => {
+                        self.ytdlp_update_status = Some(msg);
+                        return Task::perform(ytdlp::discover_tools(), Message::ToolsDiscovered);
+                    }
+                    Err(err) => {
+                        self.ytdlp_update_status = Some(format!("Update failed: {err}"));
+                    }
+                }
+                Task::none()
+            }
+            Message::ResetSettings => {
+                self.settings = AppSettings::default();
+                self.settings.save();
+                macos::set_app_icon(self.settings.icon.resolved_bytes(self.settings.theme));
+                self.ytdlp_update_status = Some("Settings reset to defaults.".to_string());
+                Task::none()
+            }
+            Message::KeyEvent(event) => {
+                if let keyboard::Event::KeyPressed { key, modifiers, .. } = event
+                    && modifiers.logo()
+                    && modifiers.shift()
+                    && matches!(key.as_ref(), Key::Character("a" | "A"))
+                {
+                    self.tab = ActiveTab::Settings;
+                    self.admin_revealed = true;
+                    self.settings_tab = SettingsSubTab::Admin;
+                    self.wave_energy = 0.0;
+                    self.last_frame = Some(Instant::now());
+                }
                 Task::none()
             }
             Message::WindowResized(size) => {
@@ -1212,17 +1381,77 @@ impl HeliumApp {
 
     /// Dedicated Settings tab rendered inside a centered Liquid Glass card.
     fn view_settings_tab(&self, pal: ThemePalette) -> Element<'_, Message> {
-        let path_text = macos::display_compact_path(&self.settings.output_dir);
+        let mut sub_pills = row![
+            button(text("General").size(12))
+                .padding([5, 12])
+                .style(move |_, status| {
+                    if self.settings_tab == SettingsSubTab::General {
+                        glass_accent_btn_style(pal, status)
+                    } else {
+                        glass_chip_btn_style(pal, status)
+                    }
+                })
+                .on_press(Message::SelectSettingsSubTab(SettingsSubTab::General)),
+            button(text("About").size(12))
+                .padding([5, 12])
+                .style(move |_, status| {
+                    if self.settings_tab == SettingsSubTab::About {
+                        glass_accent_btn_style(pal, status)
+                    } else {
+                        glass_chip_btn_style(pal, status)
+                    }
+                })
+                .on_press(Message::SelectSettingsSubTab(SettingsSubTab::About)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+
+        if self.admin_revealed || self.admin_unlocked {
+            sub_pills = sub_pills.push(
+                button(text("Admin").size(12))
+                    .padding([5, 12])
+                    .style(move |_, status| {
+                        if self.settings_tab == SettingsSubTab::Admin {
+                            glass_accent_btn_style(pal, status)
+                        } else {
+                            glass_chip_btn_style(pal, status)
+                        }
+                    })
+                    .on_press(Message::SelectSettingsSubTab(SettingsSubTab::Admin)),
+            );
+        }
 
         let title_bar = row![
             text("Settings").size(18).color(pal.text_primary),
             space::horizontal(),
+            sub_pills,
             button(text("Done").size(12))
                 .padding([6, 14])
                 .style(move |_, status| glass_accent_btn_style(pal, status))
                 .on_press(Message::SwitchTab(ActiveTab::Downloads)),
         ]
+        .spacing(10)
         .align_y(Alignment::Center);
+
+        let body_content: Element<'_, Message> = match self.settings_tab {
+            SettingsSubTab::General => self.view_settings_general(pal),
+            SettingsSubTab::About => self.view_settings_about(pal),
+            SettingsSubTab::Admin => self.view_settings_admin(pal),
+        };
+
+        let card = container(column![title_bar, body_content].spacing(12))
+            .padding(16)
+            .max_width(620.0)
+            .style(move |_| liquid_glass_card_style(pal));
+
+        container(card)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into()
+    }
+
+    fn view_settings_general(&self, pal: ThemePalette) -> Element<'_, Message> {
+        let path_text = macos::display_compact_path(&self.settings.output_dir);
 
         let mut theme_pills = row![].spacing(8);
         for &t in AppTheme::ALL {
@@ -1400,38 +1629,337 @@ impl HeliumApp {
         .width(Length::Fill)
         .style(move |_| glass_inset_section_style(pal));
 
-        let card = container(
+        scrollable(
             column![
-                title_bar,
-                scrollable(
-                    column![
-                        theme_section,
-                        icon_section,
-                        folder_section,
-                        concurrency_section,
-                        processing_section,
-                        tools_section,
+                theme_section,
+                icon_section,
+                folder_section,
+                concurrency_section,
+                processing_section,
+                tools_section,
+            ]
+            .spacing(8)
+            .padding(Padding {
+                top: 0.0,
+                right: 6.0,
+                bottom: 4.0,
+                left: 0.0,
+            }),
+        )
+        .height(Length::Shrink)
+        .into()
+    }
+
+    fn view_settings_about(&self, pal: ThemePalette) -> Element<'_, Message> {
+        let logo = image(self.icon_handles.get(self.settings.icon, self.settings.theme))
+            .width(Length::Fixed(52.0))
+            .height(Length::Fixed(52.0));
+
+        let version_btn = button(
+            text(format!("v{}", updater::APP_VERSION))
+                .size(12)
+                .color(pal.accent),
+        )
+        .padding([4, 10])
+        .style(move |_, status| glass_chip_btn_style(pal, status))
+        .on_press(Message::VersionTapped);
+
+        let hero_about = container(
+            row![
+                logo,
+                column![
+                    row![
+                        text("Helium Downloader").size(17).color(pal.text_primary),
+                        version_btn,
                     ]
                     .spacing(8)
-                    .padding(Padding {
-                        top: 0.0,
-                        right: 6.0,
-                        bottom: 4.0,
-                        left: 0.0,
-                    }),
-                )
-                .height(Length::Shrink),
+                    .align_y(Alignment::Center),
+                    text("Open-source macOS video & playlist downloader powered by Rust, iced, yt-dlp, and ffmpeg.")
+                        .size(12)
+                        .color(pal.text_muted),
+                ]
+                .spacing(5),
             ]
-            .spacing(12),
+            .spacing(14)
+            .align_y(Alignment::Center),
         )
-        .padding(16)
-        .max_width(620.0)
-        .style(move |_| liquid_glass_card_style(pal));
+        .padding(14)
+        .width(Length::Fill)
+        .style(move |_| glass_inset_section_style(pal));
 
-        container(card)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
+        let (update_label, update_color, release_url_opt) = match &self.update_status {
+            UpdateStatus::Idle => (
+                format!("Current version: v{}", updater::APP_VERSION),
+                pal.text_muted,
+                None,
+            ),
+            UpdateStatus::Checking => ("Checking GitHub Releases...".to_string(), pal.accent, None),
+            UpdateStatus::UpToDate { current } => (
+                format!("You are up to date (v{current})."),
+                Color::from_rgb(0.24, 0.86, 0.62),
+                None,
+            ),
+            UpdateStatus::Available {
+                latest,
+                release_url,
+                dmg_url,
+                ..
+            } => (
+                format!("New version available: v{latest}"),
+                pal.accent,
+                Some(dmg_url.clone().unwrap_or_else(|| release_url.clone())),
+            ),
+            UpdateStatus::Error(err) => (
+                format!("Update check failed: {err}"),
+                Color::from_rgb(0.96, 0.68, 0.26),
+                None,
+            ),
+        };
+
+        let mut update_actions = row![
+            button(text(if matches!(self.update_status, UpdateStatus::Checking) {
+                "Checking..."
+            } else {
+                "Check for Updates"
+            })
+            .size(12))
+            .padding([7, 14])
+            .style(move |_, status| glass_accent_btn_style(pal, status))
+            .on_press(Message::CheckForUpdates),
+        ]
+        .spacing(8);
+
+        if let Some(url) = release_url_opt {
+            update_actions = update_actions.push(
+                button(text("Download Update").size(12))
+                    .padding([7, 14])
+                    .style(move |_, status| liquid_primary_btn_style(pal, status))
+                    .on_press(Message::OpenExternalUrl(url)),
+            );
+        }
+
+        let update_section = container(
+            column![
+                text("Software Update").size(12).color(pal.text_muted),
+                text(update_label).size(12).color(update_color),
+                update_actions,
+            ]
+            .spacing(8),
+        )
+        .padding(14)
+        .width(Length::Fill)
+        .style(move |_| glass_inset_section_style(pal));
+
+        let links_section = container(
+            row![
+                container(text("MIT License").size(12).color(pal.text_muted))
+                    .padding([6, 12])
+                    .style(move |_| glass_pill_style(pal)),
+                space::horizontal(),
+                button(text("GitHub Repository").size(12))
+                    .padding([7, 14])
+                    .style(move |_, status| glass_btn_style(pal, status))
+                    .on_press(Message::OpenExternalUrl(updater::REPO_URL.to_string())),
+            ]
+            .align_y(Alignment::Center),
+        )
+        .padding(14)
+        .width(Length::Fill)
+        .style(move |_| glass_inset_section_style(pal));
+
+        column![hero_about, update_section, links_section]
+            .spacing(10)
             .into()
+    }
+
+    fn view_settings_admin(&self, pal: ThemePalette) -> Element<'_, Message> {
+        if !self.admin_unlocked {
+            let has_key = admin::has_admin_key();
+            let title = if has_key {
+                "Owner Authentication"
+            } else {
+                "Create Owner Passcode"
+            };
+            let hint = if has_key {
+                "Enter your local admin passcode to unlock owner controls."
+            } else {
+                "Set a local passcode (stored hashed on this Mac only—never in the repository)."
+            };
+
+            let mut form = column![
+                text(title).size(15).color(pal.text_primary),
+                text(hint).size(12).color(pal.text_muted),
+                text_input("Passcode", &self.admin_passcode_input)
+                    .secure(true)
+                    .on_input(Message::AdminPasscodeChanged)
+                    .on_submit(Message::AdminSubmitAuth)
+                    .padding([10, 12])
+                    .size(13)
+                    .style(move |_, status| glass_input_style(pal, status)),
+            ]
+            .spacing(10);
+
+            if !has_key {
+                form = form.push(
+                    text_input("Confirm passcode", &self.admin_confirm_input)
+                        .secure(true)
+                        .on_input(Message::AdminConfirmChanged)
+                        .on_submit(Message::AdminSubmitAuth)
+                        .padding([10, 12])
+                        .size(13)
+                        .style(move |_, status| glass_input_style(pal, status)),
+                );
+            }
+
+            if let Some(err) = &self.admin_error {
+                form = form.push(
+                    text(err)
+                        .size(12)
+                        .color(Color::from_rgb(0.98, 0.44, 0.48)),
+                );
+            }
+
+            form = form.push(
+                row![
+                    space::horizontal(),
+                    button(text(if has_key { "Unlock" } else { "Set Passcode" }).size(12))
+                        .padding([8, 18])
+                        .style(move |_, status| liquid_primary_btn_style(pal, status))
+                        .on_press(Message::AdminSubmitAuth),
+                ],
+            );
+
+            return container(form)
+                .padding(16)
+                .width(Length::Fill)
+                .style(move |_| glass_inset_section_style(pal))
+                .into();
+        }
+
+        let cookies_section = container(
+            column![
+                text("yt-dlp Overrides").size(12).color(pal.text_muted),
+                row![
+                    text("Cookies from Browser:")
+                        .size(12)
+                        .color(pal.text_primary),
+                    space::horizontal(),
+                    pick_list(
+                        CookiesBrowser::ALL,
+                        Some(self.settings.cookies_browser),
+                        Message::SelectCookiesBrowser,
+                    )
+                    .text_size(12)
+                    .padding([5, 10])
+                    .style(move |_, status| glass_pick_list_style(pal, status)),
+                ]
+                .align_y(Alignment::Center),
+                row![
+                    text_input(
+                        "Extra yt-dlp flags (e.g. --rate-limit 5M)",
+                        &self.settings.extra_ytdlp_args,
+                    )
+                    .on_input(Message::ExtraArgsChanged)
+                    .on_submit(Message::SaveExtraArgs)
+                    .padding([8, 12])
+                    .size(12)
+                    .style(move |_, status| glass_input_style(pal, status)),
+                    button(text("Save").size(12))
+                        .padding([8, 14])
+                        .style(move |_, status| glass_accent_btn_style(pal, status))
+                        .on_press(Message::SaveExtraArgs),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(8),
+        )
+        .padding(12)
+        .width(Length::Fill)
+        .style(move |_| glass_inset_section_style(pal));
+
+        let release_info = match &self.update_status {
+            UpdateStatus::Available {
+                latest,
+                download_count,
+                ..
+            } => format!("Latest GitHub Release: v{latest} ({download_count} downloads)"),
+            UpdateStatus::UpToDate { current } => format!("Latest GitHub Release: v{current}"),
+            _ => "GitHub Release status not checked yet.".to_string(),
+        };
+
+        let mut maint_col = column![
+            text("Maintenance & Telemetry").size(12).color(pal.text_muted),
+            text(release_info).size(12).color(pal.text_primary),
+            row![
+                button(text("Update yt-dlp").size(12))
+                    .padding([7, 12])
+                    .style(move |_, status| glass_accent_btn_style(pal, status))
+                    .on_press(Message::RunYtDlpUpdate),
+                button(text("Check Release API").size(12))
+                    .padding([7, 12])
+                    .style(move |_, status| glass_btn_style(pal, status))
+                    .on_press(Message::CheckForUpdates),
+                space::horizontal(),
+                button(text("Reset Settings").size(12))
+                    .padding([7, 12])
+                    .style(move |_, status| glass_danger_btn_style(pal, status))
+                    .on_press(Message::ResetSettings),
+                button(text("Lock").size(12))
+                    .padding([7, 12])
+                    .style(move |_, status| glass_btn_style(pal, status))
+                    .on_press(Message::LockAdmin),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(8);
+
+        if let Some(msg) = &self.ytdlp_update_status {
+            maint_col = maint_col.push(text(msg).size(11).color(pal.accent));
+        }
+
+        let maint_section = container(maint_col)
+            .padding(12)
+            .width(Length::Fill)
+            .style(move |_| glass_inset_section_style(pal));
+
+        let mut log_col = column![text("Recent yt-dlp Logs").size(12).color(pal.text_muted)].spacing(4);
+        let logs: Vec<String> = self
+            .queue
+            .iter()
+            .rev()
+            .filter_map(|item| {
+                item.last_log
+                    .as_ref()
+                    .map(|l| format!("[#{}] {l}", item.id))
+            })
+            .take(5)
+            .collect();
+        if logs.is_empty() {
+            log_col = log_col.push(text("No download logs captured yet.").size(11).color(pal.text_muted));
+        } else {
+            for line in logs {
+                log_col = log_col.push(text(line).size(11).color(pal.text_primary));
+            }
+        }
+        let logs_section = container(log_col)
+            .padding(12)
+            .width(Length::Fill)
+            .style(move |_| glass_inset_section_style(pal));
+
+        scrollable(
+            column![cookies_section, maint_section, logs_section]
+                .spacing(8)
+                .padding(Padding {
+                    top: 0.0,
+                    right: 6.0,
+                    bottom: 4.0,
+                    left: 0.0,
+                }),
+        )
+        .height(Length::Shrink)
+        .into()
     }
 
     fn view_queue_toolbar(&self, pal: ThemePalette) -> Element<'_, Message> {
