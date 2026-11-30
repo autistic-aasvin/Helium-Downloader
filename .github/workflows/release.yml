@@ -1,0 +1,131 @@
+name: Build & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --locked
+
+      - name: Build and bundle Windows portable zip
+        shell: pwsh
+        run: ./scripts/bundle_windows.ps1 -DownloadDeps
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: helium-windows-x64
+          path: dist/Helium-*-windows-x64.zip
+          if-no-files-found: error
+
+  macos:
+    name: macOS (Apple Silicon / Universal)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --locked
+
+      - name: Build macOS app bundle
+        env:
+          BUNDLE_DEPS: "0"
+          CREATE_DMG: "0"
+        run: |
+          bash scripts/bundle_macos.sh
+          ditto -c -k --sequesterRsrc --keepParent dist/Helium.app dist/Helium-macos.zip
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: helium-macos
+          path: dist/Helium-macos.zip
+          if-no-files-found: error
+
+  android:
+    name: Android NDK Shell (arm64-v8a)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain with Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: android
+
+      - name: Run Android shell unit tests
+        run: cargo test --manifest-path android/Cargo.toml
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build Android NDK shared library (arm64-v8a)
+        working-directory: android
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [ -z "$ANDROID_NDK_HOME" ]; then
+            echo "ANDROID_NDK_HOME / ANDROID_NDK_LATEST_HOME not found on runner" >&2
+            exit 1
+          fi
+          cargo ndk -t arm64-v8a -p 24 -o jniLibs build --release
+          ls -la jniLibs/arm64-v8a/
+
+      - name: Upload Android NDK .so artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: helium-android-ndk-arm64
+          path: android/jniLibs/arm64-v8a/libhelium_android.so
+          if-no-files-found: error
+
+  release:
+    name: Publish Tag Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos, android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Publish artifacts to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/helium-windows-x64/*.zip
+            artifacts/helium-macos/*.zip
+            artifacts/helium-android-ndk-arm64/*.so

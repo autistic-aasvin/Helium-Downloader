@@ -1,0 +1,33 @@
+[package]
+name = "helium-android"
+version = "0.1.0"
+edition = "2024"
+description = "Pure-Rust Android NDK shell for Helium Downloader (Liquid Glass mobile preview)"
+
+[lib]
+name = "helium_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+softbuffer = "0.4"
+winit = "0.30"
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.30", features = ["android-native-activity"] }
+
+[package.metadata.android]
+package = "io.github.helium.downloader"
+apk_name = "Helium"
+build_targets = ["aarch64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 24
+target_sdk_version = 34
+
+[package.metadata.android.application]
+label = "Helium"
+icon = "@mipmap/ic_launcher"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
+
+[package.metadata.android.application.activity]
+config_changes = "orientation|screenSize|screenLayout|keyboardHidden"

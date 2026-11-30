@@ -1,7 +1,7 @@
 use crate::animations::{
     HeroPulseCanvas, ProgressRingCanvas, SpeedWaveCanvas, lerp_exp, step_spring,
 };
-use crate::macos;
+use crate::platform;
 use crate::model::{
     AppIcon, AppSettings, AppTheme, ContainerFormat, DownloadItem, DownloadStatus, QualityPreset,
     ThemePalette, ToolHealth, extract_urls,
@@ -217,9 +217,9 @@ impl Default for HeliumApp {
 impl HeliumApp {
     pub fn boot() -> (Self, Task<Message>) {
         let state = Self::default();
-        macos::set_app_icon(state.settings.icon.resolved_bytes(state.settings.theme));
+        platform::set_app_icon(state.settings.icon.resolved_bytes(state.settings.theme));
         let discover = Task::perform(ytdlp::discover_tools(), Message::ToolsDiscovered);
-        let auto_paste = Task::perform(macos::read_clipboard_text(), |text| {
+        let auto_paste = Task::perform(platform::read_clipboard_text(), |text| {
             Message::ClipboardLoaded { text, auto: true }
         });
         (state, Task::batch([discover, auto_paste]))
@@ -444,7 +444,7 @@ impl HeliumApp {
                 }
                 Task::none()
             }
-            Message::PasteFromClipboard => Task::perform(macos::read_clipboard_text(), |text| {
+            Message::PasteFromClipboard => Task::perform(platform::read_clipboard_text(), |text| {
                 Message::ClipboardLoaded { text, auto: false }
             }),
             Message::ClipboardLoaded {
@@ -628,10 +628,10 @@ impl HeliumApp {
             }
             Message::CopyUrl(url) => {
                 self.banner_message = Some(("Copied URL to clipboard".to_string(), false));
-                Task::perform(macos::copy_to_clipboard(url), |_| Message::Noop)
+                Task::perform(platform::copy_to_clipboard(url), |_| Message::Noop)
             }
             Message::RevealItem(path) => {
-                Task::perform(macos::reveal_in_finder(path), |_| Message::Noop)
+                Task::perform(platform::reveal_in_file_manager(path), |_| Message::Noop)
             }
             Message::StartAllQueued => {
                 for item in &mut self.queue {
@@ -659,7 +659,7 @@ impl HeliumApp {
                 Task::none()
             }
             Message::ChooseOutputFolder => Task::perform(
-                macos::pick_output_folder(self.settings.output_dir.clone()),
+                platform::pick_output_folder(self.settings.output_dir.clone()),
                 Message::OutputFolderPicked,
             ),
             Message::OutputFolderPicked(Some(path)) => {
@@ -669,7 +669,7 @@ impl HeliumApp {
             }
             Message::OutputFolderPicked(None) => Task::none(),
             Message::OpenOutputFolder => Task::perform(
-                macos::open_folder(self.settings.output_dir.clone()),
+                platform::open_folder(self.settings.output_dir.clone()),
                 |_| Message::Noop,
             ),
             Message::SetMaxConcurrent(n) => {
@@ -683,7 +683,7 @@ impl HeliumApp {
                 self.settings.save();
                 let next_bytes = self.settings.icon.resolved_bytes(self.settings.theme);
                 if prev_bytes.as_ptr() != next_bytes.as_ptr() {
-                    macos::set_app_icon(next_bytes);
+                    platform::set_app_icon(next_bytes);
                     self.restart_prompt = true;
                 }
                 Task::none()
@@ -691,13 +691,13 @@ impl HeliumApp {
             Message::SelectIcon(icon) => {
                 self.settings.icon = icon;
                 self.settings.save();
-                macos::set_app_icon(self.settings.icon.resolved_bytes(self.settings.theme));
+                platform::set_app_icon(self.settings.icon.resolved_bytes(self.settings.theme));
                 self.restart_prompt = true;
                 Task::none()
             }
             Message::RestartNow => {
                 self.settings.save();
-                macos::schedule_relaunch();
+                platform::schedule_relaunch();
                 iced::exit()
             }
             Message::DismissRestartPrompt => {
@@ -737,7 +737,7 @@ impl HeliumApp {
                 Task::none()
             }
             Message::OpenExternalUrl(url) => {
-                Task::perform(macos::open_url(url), |_| Message::Noop)
+                Task::perform(platform::open_url(url), |_| Message::Noop)
             }
             Message::WindowResized(size) => {
                 self.window_size = size;
@@ -748,7 +748,7 @@ impl HeliumApp {
                     self.window_focused = true;
                     self.last_frame = Some(Instant::now());
                     if self.url_input.trim().is_empty() && self.typing_target.is_none() {
-                        Task::perform(macos::read_clipboard_text(), |text| {
+                        Task::perform(platform::read_clipboard_text(), |text| {
                             Message::ClipboardLoaded { text, auto: true }
                         })
                     } else {
@@ -926,7 +926,7 @@ impl HeliumApp {
             .width(Length::Fill)
             .height(Length::Fill)
             .padding(Padding {
-                top: 38.0,
+                top: if cfg!(target_os = "macos") { 38.0 } else { 18.0 },
                 right: 24.0,
                 bottom: 22.0,
                 left: 24.0,
@@ -1205,7 +1205,11 @@ impl HeliumApp {
                 text("Restart Recommended")
                     .size(17)
                     .color(pal.text_primary),
-                text("A restart may be needed for the new app icon to take full effect across Dock and Finder.")
+                text(if cfg!(target_os = "macos") {
+                    "A restart may be needed for the new app icon to take full effect across Dock and Finder."
+                } else {
+                    "A restart may be needed for the new app icon to take full effect across the taskbar and Explorer."
+                })
                     .size(13)
                     .color(pal.text_muted),
                 row![
@@ -1297,7 +1301,7 @@ impl HeliumApp {
     }
 
     fn view_settings_general(&self, pal: ThemePalette) -> Element<'_, Message> {
-        let path_text = macos::display_compact_path(&self.settings.output_dir);
+        let path_text = platform::display_compact_path(&self.settings.output_dir);
 
         let mut theme_pills = row![].spacing(8);
         for &t in AppTheme::ALL {
@@ -1804,7 +1808,14 @@ impl HeliumApp {
                 let target = output_path
                     .clone()
                     .unwrap_or_else(|| self.settings.output_dir.clone());
-                button(text("Finder").size(12))
+                button(
+                    text(if cfg!(target_os = "macos") {
+                        "Finder"
+                    } else {
+                        "Show"
+                    })
+                    .size(12),
+                )
                     .padding([5, 10])
                     .style(move |_, status| glass_emerald_btn_style(pal, status))
                     .on_press(Message::RevealItem(target))

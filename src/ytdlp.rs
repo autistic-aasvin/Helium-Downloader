@@ -71,27 +71,52 @@ struct YtDlpEntry {
     ie_key: Option<String>,
 }
 
-/// Locate an external binary across the app bundle, user local bin, Homebrew, and `PATH`.
+/// Locate an external binary across the app bundle, user local bin, package managers, and `PATH`.
 pub fn resolve_binary(name: &str) -> Option<PathBuf> {
+    let bin_name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let mut candidates: Vec<PathBuf> = Vec::new();
 
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        candidates.push(dir.join(name));
+        candidates.push(dir.join(&bin_name));
     }
 
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        candidates.push(home.join(".local/bin").join(name));
+    if let Some(home) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+    {
+        candidates.push(home.join(".local/bin").join(&bin_name));
+        #[cfg(target_os = "windows")]
+        {
+            candidates.push(home.join("scoop").join("shims").join(&bin_name));
+        }
     }
 
-    candidates.push(PathBuf::from("/opt/homebrew/bin").join(name));
-    candidates.push(PathBuf::from("/usr/local/bin").join(name));
-    candidates.push(PathBuf::from("/usr/bin").join(name));
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(PathBuf::from("/opt/homebrew/bin").join(&bin_name));
+        candidates.push(PathBuf::from("/usr/local/bin").join(&bin_name));
+        candidates.push(PathBuf::from("/usr/bin").join(&bin_name));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            candidates.push(
+                local_app_data
+                    .join("Microsoft")
+                    .join("WinGet")
+                    .join("Links")
+                    .join(&bin_name),
+            );
+        }
+        candidates.push(PathBuf::from(r"C:\ProgramData\chocolatey\bin").join(&bin_name));
+    }
 
     if let Some(path_var) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_var) {
-            candidates.push(dir.join(name));
+            candidates.push(dir.join(&bin_name));
         }
     }
 
@@ -129,7 +154,11 @@ pub async fn discover_tools() -> ToolHealth {
 }
 
 async fn read_first_line(bin: &Path, arg: &str) -> Option<String> {
-    let out = Command::new(bin).arg(arg).output().await.ok()?;
+    let mut cmd = Command::new(bin);
+    cmd.arg(arg);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x0800_0000);
+    let out = cmd.output().await.ok()?;
     if !out.status.success() {
         return None;
     }
@@ -142,21 +171,21 @@ async fn read_first_line(bin: &Path, arg: &str) -> Option<String> {
 
 /// Probe a URL (single video or playlist) to fetch titles and expand playlists.
 pub async fn probe_url(ytdlp_path: PathBuf, url: String) -> Result<ProbeResult, String> {
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(25),
-        Command::new(&ytdlp_path)
-            .args([
-                "--dump-single-json",
-                "--flat-playlist",
-                "--no-warnings",
-                "--ignore-errors",
-                &url,
-            ])
-            .output(),
-    )
-    .await
-    .map_err(|_| "Metadata lookup timed out after 25s".to_string())?
-    .map_err(|e| format!("Failed to launch yt-dlp: {e}"))?;
+    let mut cmd = Command::new(&ytdlp_path);
+    cmd.args([
+        "--dump-single-json",
+        "--flat-playlist",
+        "--no-warnings",
+        "--ignore-errors",
+        &url,
+    ]);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x0800_0000);
+
+    let output = tokio::time::timeout(std::time::Duration::from_secs(25), cmd.output())
+        .await
+        .map_err(|_| "Metadata lookup timed out after 25s".to_string())?
+        .map_err(|e| format!("Failed to launch yt-dlp: {e}"))?;
 
     if !output.status.success() && output.stdout.is_empty() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -388,6 +417,8 @@ pub async fn run_download<F>(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x0800_0000);
 
     let mut child = match cmd.spawn() {
         Ok(c) => c,

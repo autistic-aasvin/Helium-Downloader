@@ -494,8 +494,9 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/tmp"));
+            .unwrap_or_else(|| std::env::temp_dir());
         let downloads = home.join("Downloads").join("Helium");
         Self {
             output_dir: downloads,
@@ -514,13 +515,30 @@ impl Default for AppSettings {
 
 impl AppSettings {
     fn config_path() -> Option<PathBuf> {
-        let home = std::env::var_os("HOME").map(PathBuf::from)?;
-        Some(
-            home.join("Library")
-                .join("Application Support")
-                .join("Helium")
-                .join("settings.json"),
-        )
+        #[cfg(target_os = "macos")]
+        {
+            let home = std::env::var_os("HOME").map(PathBuf::from)?;
+            Some(
+                home.join("Library")
+                    .join("Application Support")
+                    .join("Helium")
+                    .join("settings.json"),
+            )
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let base = std::env::var_os("APPDATA")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(PathBuf::from)?;
+            Some(base.join("Helium").join("settings.json"))
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let base = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+            Some(base.join("Helium").join("settings.json"))
+        }
     }
 
     pub fn load() -> Self {

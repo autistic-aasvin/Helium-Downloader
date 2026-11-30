@@ -42,20 +42,26 @@ struct ReleaseAsset {
 
 /// Query GitHub Releases for the latest version of Helium.
 pub async fn check_for_updates() -> UpdateStatus {
-    let output = match Command::new("/usr/bin/curl")
-        .args([
-            "-fsSL",
-            "-m",
-            "12",
-            "-H",
-            "Accept: application/vnd.github+json",
-            "-H",
-            "User-Agent: Helium-Downloader",
-            LATEST_RELEASE_API,
-        ])
-        .output()
-        .await
-    {
+    let curl_bin = if cfg!(target_os = "windows") {
+        "curl.exe"
+    } else {
+        "/usr/bin/curl"
+    };
+    let mut cmd = Command::new(curl_bin);
+    cmd.args([
+        "-fsSL",
+        "-m",
+        "12",
+        "-H",
+        "Accept: application/vnd.github+json",
+        "-H",
+        "User-Agent: Helium-Downloader",
+        LATEST_RELEASE_API,
+    ]);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x0800_0000);
+
+    let output = match cmd.output().await {
         Ok(o) => o,
         Err(err) => return UpdateStatus::Error(format!("Could not run curl: {err}")),
     };
@@ -83,7 +89,13 @@ pub fn parse_release_json(bytes: &[u8], current_version: &str) -> UpdateStatus {
     let dmg_url = parsed
         .assets
         .iter()
-        .find(|a| a.name.ends_with(".dmg"))
+        .find(|a| {
+            if cfg!(target_os = "windows") {
+                a.name.contains("windows") && (a.name.ends_with(".zip") || a.name.ends_with(".exe"))
+            } else {
+                a.name.ends_with(".dmg")
+            }
+        })
         .map(|a| a.browser_download_url.clone());
     let download_count: u64 = parsed.assets.iter().map(|a| a.download_count).sum();
 
