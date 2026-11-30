@@ -108,7 +108,7 @@ jobs:
           if [ -z "${ANDROID_NDK_HOME:-}" ]; then
             export ANDROID_NDK_HOME="${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}"
           fi
-          cargo ndk -t arm64-v8a -p 24 -o jniLibs build --release
+          cargo ndk -t arm64-v8a --platform 24 -o jniLibs build --release
           ls -la jniLibs/arm64-v8a/
 
       - name: Upload Android NDK .so artifact
