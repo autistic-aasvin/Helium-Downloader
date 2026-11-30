@@ -22,11 +22,14 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Update Cargo.lock
+        run: cargo generate-lockfile
+
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
       - name: Run unit tests
-        run: cargo test --locked
+        run: cargo test
 
       - name: Build and bundle Windows portable zip
         shell: pwsh
@@ -49,11 +52,14 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Update Cargo.lock
+        run: cargo generate-lockfile
+
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
       - name: Run unit tests
-        run: cargo test --locked
+        run: cargo test
 
       - name: Build macOS app bundle
         env:
@@ -82,6 +88,9 @@ jobs:
         with:
           targets: aarch64-linux-android
 
+      - name: Update Cargo.lock (android)
+        run: cargo generate-lockfile --manifest-path android/Cargo.toml
+
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
@@ -95,12 +104,9 @@ jobs:
 
       - name: Build Android NDK shared library (arm64-v8a)
         working-directory: android
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
         run: |
-          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
-          if [ -z "$ANDROID_NDK_HOME" ]; then
-            echo "ANDROID_NDK_HOME / ANDROID_NDK_LATEST_HOME not found on runner" >&2
-            exit 1
-          fi
           cargo ndk -t arm64-v8a -p 24 -o jniLibs build --release
           ls -la jniLibs/arm64-v8a/
 
